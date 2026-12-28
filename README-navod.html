@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YTMSC - Návod k instalaci a spuštění</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --surface-color: #1e1e1e;
+            --text-main: #e0e0e0;
+            --text-muted: #a0a0a0;
+            --accent: #bb86fc;
+            --secondary: #03dac6;
+            --warning-bg: #332b00;
+            --warning-border: #ffb300;
+            --warning-text: #ffeb3b;
+        }
+        body {
+            font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: var(--text-main);
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: var(--bg-color);
+        }
+        h1 {
+            color: var(--accent);
+            border-bottom: 2px solid var(--accent);
+            padding-bottom: 10px;
+        }
+        h2 {
+            color: var(--secondary);
+            margin-top: 30px;
+            border-bottom: 1px solid #333;
+            padding-bottom: 5px;
+        }
+        p, li {
+            font-size: 16px;
+        }
+        .alert {
+            background-color: var(--warning-bg);
+            border-left: 5px solid var(--warning-border);
+            color: var(--warning-text);
+            padding: 15px;
+            margin: 20px 0;
+            border-radius: 4px;
+        }
+        .os-box {
+            background-color: var(--surface-color);
+            border: 1px solid #333;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 25px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        .code-container {
+            position: relative;
+            margin: 15px 0;
+        }
+        pre {
+            background-color: #000000;
+            color: #00ff00;
+            padding: 15px;
+            border-radius: 6px;
+            overflow-x: auto;
+            font-family: 'Consolas', 'Monaco', monospace;
+            margin: 0;
+            border: 1px solid #333;
+        }
+        code {
+            font-family: 'Consolas', 'Monaco', monospace;
+        }
+        .copy-btn {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            background-color: #333;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            padding: 5px 10px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .copy-btn:hover {
+            background-color: #555;
+        }
+        .copy-btn.copied {
+            background-color: #4CAF50;
+        }
+        .important {
+            font-weight: bold;
+            color: #ff7597;
+        }
+        .step-list li {
+            margin-bottom: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🚀 Zprovoznění YTMSC (Music Downloader)</h1>
+    
+    <div class="alert">
+        <strong>⚠️ Důležité upozornění:</strong>
+        <ul>
+            <li>Pro správný převod audia <strong>musí být nainstalován FFmpeg</strong>.</li>
+            <li><strong>Prohlížeč Edge na Windows:</strong> Pokud máš v aplikaci vybrané cookies z Edge, <strong>musí být prohlížeč Microsoft Edge zcela ZAVŘENÝ</strong> před spuštěním stahování, jinak uzamkne databázi cookies. Pokud stahuješ běžné skladby, nastav volbu prohlížeče na <em>"Žádný"</em>.</li>
+        </ul>
+    </div>
+
+    <!-- SEKCE INSTALACE -->
+    <div class="os-box">
+        <h2>🪟 Instalace na Windows</h2>
+        <ol class="step-list">
+            <li><strong>Nainstaluj Python:</strong> Stáhni ho z oficiálního webu. <span class="important">Při instalaci nezapomeň zaškrtnout políčko "Add python.exe to PATH"!</span></li>
+            <li><strong>Otevři Příkazový řádek (cmd)</strong> a postupně zadej:</li>
+        </ol>
+        <p>Instalace FFmpeg (Windows Package Manager):</p>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>winget install ffmpeg</code></pre>
+        </div>
+        <p>Instalace všech Python závislostí:</p>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>pip install PyQt6 PyQt6-WebEngine spotdl yt-dlp</code></pre>
+        </div>
+        <p>Instalace Deno modulu pro spotdl:</p>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>spotdl --download-deno</code></pre>
+        </div>
+    </div>
+
+    <div class="os-box">
+        <h2>🍎 Instalace na macOS</h2>
+        <ol class="step-list">
+            <li>Nainstaluj <strong>Homebrew</strong> (správce balíčků):</li>
+        </ol>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"</code></pre>
+        </div>
+        <ol class="step-list" start="2">
+            <li>Nainstaluj <strong>Python</strong> a <strong>FFmpeg</strong>:</li>
+        </ol>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>brew install python ffmpeg</code></pre>
+        </div>
+        <p>Doinstaluj Python knihovny a Deno:</p>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>pip3 install PyQt6 PyQt6-WebEngine spotdl yt-dlp && spotdl --download-deno</code></pre>
+        </div>
+    </div>
+
+    <div class="os-box">
+        <h2>🐧 Instalace na Linux (Debian / Ubuntu / Mint)</h2>
+        <p>Otevři terminál a zadej:</p>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>sudo apt update && sudo apt install python3-pip python3-pyqt6 python3-pyqt6.qtwebengine ffmpeg</code></pre>
+        </div>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>pip install spotdl yt-dlp --break-system-packages && spotdl --download-deno</code></pre>
+        </div>
+    </div>
+
+    <div class="os-box">
+        <h2>🐧 Instalace na Linux (Arch / Manjaro / EndeavourOS)</h2>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>sudo pacman -S python-pip python-pyqt6 python-pyqt6-webengine ffmpeg yt-dlp</code></pre>
+        </div>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>pip install spotdl --break-system-packages && spotdl --download-deno</code></pre>
+        </div>
+    </div>
+
+    <!-- SEKCE SPOUŠTĚNÍ A IKONY -->
+    <div class="os-box" style="border-color: var(--secondary);">
+        <h2 style="color: var(--accent);">🖱️ Vytvoření ikony na plochu (Pro snadné spouštění)</h2>
+
+        <h3 style="color: #4CAF50;">Pro Windows:</h3>
+        <ol class="step-list">
+            <li>Klikni pravým tlačítkem na plochu ➔ <strong>Nový</strong> ➔ <strong>Zástupce</strong>.</li>
+            <li>Do pole zadej příkaz (uprav cestu k tvému souboru):</li>
+        </ol>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>pythonw.exe "C:\cesta\k\tvoji\slozce\ytmsc.py"</code></pre>
+        </div>
+        <p style="color: var(--text-muted); font-size: 14px;"><em>(Poznámka: <code>pythonw.exe</code> spustí aplikaci bez černého příkazového okna.)</em></p>
+
+        <h3 style="color: #4CAF50; margin-top: 30px;">Pro macOS:</h3>
+        <ol class="step-list">
+            <li>Otevři aplikaci <strong>Automator</strong> ➔ <strong>Nový dokument</strong> ➔ <strong>Aplikace</strong>.</li>
+            <li>Přetáhni akci <strong>Spustit shell skript</strong> a vlož:</li>
+        </ol>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+<pre><code>export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
+python3 "/absolutni/cesta/k/tvoji/slozce/ytmsc.py"</code></pre>
+        </div>
+        <ol class="step-list" start="3">
+            <li>Ulož jako <strong>YTMSC</strong> na Plochu nebo do Aplikací.</li>
+        </ol>
+
+        <h3 style="color: #4CAF50; margin-top: 30px;">Pro Linux:</h3>
+        <ol class="step-list">
+            <li>V terminálu vytvoř spouštěč:</li>
+        </ol>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+            <pre><code>nano ~/.local/share/applications/ytmsc.desktop</code></pre>
+        </div>
+        <ol class="step-list" start="2">
+            <li>Vlož text (uprav cestu v <code>Exec</code>):</li>
+        </ol>
+        <div class="code-container">
+            <button class="copy-btn" onclick="copyCode(this)">Kopírovat</button>
+<pre><code>[Desktop Entry]
+Name=YTMSC
+Comment=Music Downloader
+Exec=python3 /absolutni/cesta/k/tvoji/slozce/ytmsc.py
+Icon=multimedia-audio-player
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;</code></pre>
+        </div>
+        <ol class="step-list" start="3">
+            <li>Ulož pomocí <code>Ctrl+O</code>, <code>Enter</code> a <code>Ctrl+X</code>.</li>
+        </ol>
+    </div>
+
+    <script>
+        function copyCode(btn) {
+            const codeBlock = btn.nextElementSibling.innerText;
+            navigator.clipboard.writeText(codeBlock).then(() => {
+                const originalText = btn.innerText;
+                btn.innerText = "Zkopírováno!";
+                btn.classList.add("copied");
+                setTimeout(() => {
+                    btn.innerText = originalText;
+                    btn.classList.remove("copied");
+                }, 2000);
+            }).catch(err => {
+                console.error('Chyba při kopírování: ', err);
+            });
+        }
+    </script>
+</body>
+</html>
