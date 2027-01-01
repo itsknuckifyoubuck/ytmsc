@@ -24,12 +24,14 @@ from pathlib import Path
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QRadioButton,
-    QFileDialog, QTextEdit, QMessageBox, QDialog, QFrame, QComboBox
+    QFileDialog, QTextEdit, QMessageBox, QDialog, QFrame, QComboBox,
+    QListWidget, QListWidgetItem, QFormLayout, QSpinBox
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QObject
+from PyQt6.QtCore import Qt, pyqtSignal, QObject, QByteArray, QBuffer, QIODevice
+from PyQt6.QtGui import QPixmap
 
 from mutagen.id3 import (
-    ID3, ID3NoHeaderError, TIT2, TPE1, TPE2, TALB, TRCK, TPOS
+    ID3, ID3NoHeaderError, TIT2, TPE1, TPE2, TALB, TRCK, TPOS, APIC
 )
 
 
@@ -330,13 +332,13 @@ def sanitize_youtube_url(url: str, platform: str, dl_type: str) -> tuple[str, st
             query.pop(param, None)
         new_query = urllib.parse.urlencode(query, doseq=True)
         cleaned = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, new_query, parsed.fragment))
-        return cleaned, f"[VAROVÁNÍ] URL obsahovala YouTube Mix/Radio (list={list_id}); odstraněno list/start_radio/pp."
+        return cleaned, f"[WARNING] Stripped YouTube Mix/Radio params (list={list_id})."
 
     return url, None
 
 
 def cleanup_orphaned_staging_dirs(dirs: list[str], log_fn=None):
-    """Při startu vyčistí osiřelé složky _staging_* z předchozích přerušených běhů."""
+    """Remove orphaned _staging_* directories left over from interrupted runs."""
     seen: set[Path] = set()
     for raw_dir in dirs:
         if not raw_dir:
@@ -350,7 +352,7 @@ def cleanup_orphaned_staging_dirs(dirs: list[str], log_fn=None):
                 if entry.is_dir() and entry.name.startswith("_staging_"):
                     shutil.rmtree(entry, ignore_errors=True)
                     if log_fn:
-                        log_fn(f"[CLEANUP] Odstraněna osiřelá dočasná složka: {_mask_home(str(entry))}")
+                        log_fn(f"[CLEANUP] Removed orphaned staging folder: {_mask_home(str(entry))}")
         except OSError:
             pass
 
@@ -365,6 +367,7 @@ def parse_track_num(val: str) -> int:
 class WorkerSignals(QObject):
     log_msg = pyqtSignal(str)
     deps_finished = pyqtSignal(bool, str)
+    track_saved = pyqtSignal(str)
 
 
 class DownloadWorker(threading.Thread):
@@ -407,7 +410,7 @@ class DownloadWorker(threading.Thread):
         except OSError:
             staging_dir = tempfile.mkdtemp(prefix="ytmsc_")
 
-        self.log(f"\n[START] Stahuji do {label}:")
+        self.log(f"\n[START] Downloading to {label}:")
         if mix_warning:
             self.log(mix_warning)
         self.log(f"-> {url}")
@@ -415,13 +418,14 @@ class DownloadWorker(threading.Thread):
         try:
             ffmpeg_path = _resolve_tool("ffmpeg")
             if not ffmpeg_path:
-                self.log("[CHYBA] Chybí nástroj 'ffmpeg'. Klikni na 'Doplnit nástroje (yt-dlp / ffmpeg)' nebo ho přidej do PATH.")
+                self.log("[ERROR] Missing 'ffmpeg'. Click 'Install Tools (yt-dlp / ffmpeg)' or add it to PATH.")
                 return
 
             ffmpeg_dir = str(Path(ffmpeg_path).parent)
             env = os.environ.copy()
             extra_paths = [str(get_user_bin_dir()), ffmpeg_dir]
             env["PATH"] = os.pathsep.join(extra_paths + ([env["PATH"]] if env.get("PATH") else []))
+            use_browser_cookies = browser not in ("None", "Žádný", "")
 
             if platform == "ytb":
                 spotdl_path = _resolve_tool("spotdl")
@@ -434,13 +438,13 @@ class DownloadWorker(threading.Thread):
                         "--format", "mp3",
                         "--output", output_template,
                     ]
-                    if browser != "Žádný":
+                    if use_browser_cookies:
                         cmd.extend(["--yt-dlp-args", f"--cookies-from-browser {browser}"])
-                        self.log(f"[INFO] Používám cookies z prohlížeče: {browser}")
+                        self.log(f"[INFO] Using browser cookies: {browser}")
                         if browser.lower() == "edge" and sys.platform == "win32":
-                            self.log("[UPOZORNĚNÍ] Ujisti se, že je Microsoft Edge ZAVŘENÝ (jinak zamyká cookies).")
+                            self.log("[WARNING] Make sure Microsoft Edge is CLOSED (otherwise it locks cookies).")
                 elif ytdlp_path and any(h in url.lower() for h in ("youtube.com", "youtu.be")):
-                    self.log("[INFO] spotdl není dostupný, používám yt-dlp fallback pro YouTube Music.")
+                    self.log("[INFO] spotdl not found, using yt-dlp fallback for YouTube Music.")
                     output_template = os.path.join(
                         staging_dir, "%(playlist_index|0)03d - %(artist,uploader)s - %(title)s.%(ext)s"
                     )
@@ -455,19 +459,19 @@ class DownloadWorker(threading.Thread):
                     if dl_type == "single":
                         cmd.append("--no-playlist")
                     cmd.append(url)
-                    if browser != "Žádný":
+                    if use_browser_cookies:
                         cmd.extend(["--cookies-from-browser", browser])
-                        self.log(f"[INFO] Používám cookies z prohlížeče: {browser}")
+                        self.log(f"[INFO] Using browser cookies: {browser}")
                         if browser.lower() == "edge" and sys.platform == "win32":
-                            self.log("[UPOZORNĚNÍ] Ujisti se, že je Microsoft Edge ZAVŘENÝ (jinak zamyká cookies).")
+                            self.log("[WARNING] Make sure Microsoft Edge is CLOSED (otherwise it locks cookies).")
                 else:
-                    self.log("[CHYBA] Chybí nástroj 'spotdl' (a pro Spotify odkazy nestačí samotný yt-dlp). Nainstaluj spotdl do PATH nebo vlož YouTube Music URL s doplněným yt-dlp.")
+                    self.log("[ERROR] Missing 'spotdl' (Spotify URLs require spotdl). Install spotdl to PATH or use a YouTube Music URL with yt-dlp.")
                     return
 
             elif platform == "scdl":
                 ytdlp_path = _resolve_tool("yt-dlp")
                 if not ytdlp_path:
-                    self.log("[CHYBA] Chybí nástroj 'yt-dlp'. Klikni na 'Doplnit nástroje (yt-dlp / ffmpeg)'.")
+                    self.log("[ERROR] Missing 'yt-dlp'. Click 'Install Tools (yt-dlp / ffmpeg)'.")
                     return
                 output_template = os.path.join(
                     staging_dir, "%(playlist_index|0)03d - %(uploader)s - %(title)s.%(ext)s"
@@ -483,16 +487,16 @@ class DownloadWorker(threading.Thread):
                 if dl_type == "single":
                     cmd.append("--no-playlist")
                 cmd.append(url)
-                if browser != "Žádný":
+                if use_browser_cookies:
                     cmd.extend(["--cookies-from-browser", browser])
-                    self.log(f"[INFO] Používám cookies z prohlížeče: {browser}")
+                    self.log(f"[INFO] Using browser cookies: {browser}")
                     if browser.lower() == "edge" and sys.platform == "win32":
-                        self.log("[UPOZORNĚNÍ] Ujisti se, že je Microsoft Edge ZAVŘENÝ (jinak zamyká cookies).")
+                        self.log("[WARNING] Make sure Microsoft Edge is CLOSED (otherwise it locks cookies).")
 
             elif platform == "yt_beat":
                 ytdlp_path = _resolve_tool("yt-dlp")
                 if not ytdlp_path:
-                    self.log("[CHYBA] Chybí nástroj 'yt-dlp'. Klikni na 'Doplnit nástroje (yt-dlp / ffmpeg)'.")
+                    self.log("[ERROR] Missing 'yt-dlp'. Click 'Install Tools (yt-dlp / ffmpeg)'.")
                     return
                 output_template = os.path.join(staging_dir, "%(title)s.%(ext)s")
                 cmd = [
@@ -506,9 +510,9 @@ class DownloadWorker(threading.Thread):
                     "-o", output_template,
                     url,
                 ]
-                if browser != "Žádný":
+                if use_browser_cookies:
                     cmd.extend(["--cookies-from-browser", browser])
-                    self.log(f"[INFO] Používám cookies z prohlížeče: {browser}")
+                    self.log(f"[INFO] Using browser cookies: {browser}")
 
             popen_kwargs = {
                 "stdout": subprocess.PIPE,
@@ -535,25 +539,64 @@ class DownloadWorker(threading.Thread):
             process.wait()
 
             if process.returncode == 0:
-                self.log("[POST-PROCESS] Normalizuji ID3v2.3 tagy a strukturu souborů...")
+                mp3s = sorted(Path(staging_dir).rglob("*.mp3"))
+                if mp3s:
+                    self.log("[POST-PROCESS] Trimming digital silence (-inf dB) & normalizing loudness (-14 LUFS)...")
+                    for mp3_file in mp3s:
+                        self.normalize_and_trim_mp3(mp3_file, ffmpeg_path)
+                self.log("[POST-PROCESS] Normalizing ID3v2.3 tags and folder structure...")
                 if platform == "yt_beat":
                     self.finalize_beats(staging_dir, base_dir)
                 else:
                     self.finalize_library_tracks(staging_dir, base_dir, dl_type)
-                self.log("[HOTOVO] Proces úspěšně dokončen.")
+                self.log("[DONE] Process completed successfully.")
             else:
-                self.log(f"[CHYBA] Stahování selhalo (Kód {process.returncode})")
+                self.log(f"[ERROR] Download failed (Exit code {process.returncode})")
 
         except Exception as e:
-            self.log(f"[KRITICKÁ CHYBA] {str(e)}")
+            self.log(f"[CRITICAL ERROR] {str(e)}")
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
 
+    def normalize_and_trim_mp3(self, mp3_path: Path, ffmpeg_path: str):
+        """Ořeže čistě tiché (-inf dB) okraje a normalizuje hlasitost na -14 LUFS."""
+        tmp_path = mp3_path.with_name(f".trim_{mp3_path.name}")
+        cmd = [
+            ffmpeg_path, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(mp3_path),
+            "-af", (
+                "silenceremove=start_periods=1:start_threshold=0,"
+                "areverse,"
+                "silenceremove=start_periods=1:start_threshold=0,"
+                "areverse,"
+                "loudnorm=I=-14:TP=-1.0:LRA=11"
+            ),
+            "-map", "0:a", "-map", "0:v?", "-c:v", "copy",
+            "-c:a", "libmp3lame", "-b:a", "320k",
+            "-map_metadata", "0", "-id3v2_version", "3",
+            str(tmp_path),
+        ]
+        kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        try:
+            res = subprocess.run(cmd, **kwargs)
+            if res.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size > 2048:
+                os.replace(tmp_path, mp3_path)
+            else:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+                self.log(f"[WARNING] Silence trim/normalization skipped for {mp3_path.name}")
+        except Exception as exc:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            self.log(f"[WARNING] Silence trim/normalization failed for {mp3_path.name}: {exc}")
+
     def finalize_beats(self, staging_dir: str, beats_dir: str):
-        """Uloží beaty přímo do složky beats s čistým názvem a základními ID3v2.3 tagy."""
+        """Save beats directly into the beats folder with clean titles and basic ID3v2.3 tags."""
         mp3_files = sorted(Path(staging_dir).rglob("*.mp3"))
         if not mp3_files:
-            self.log("[VAROVÁNÍ] Ve stažených datech nebyl nalezen žádný MP3 soubor.")
+            self.log("[WARNING] No MP3 files found in downloaded output.")
             return
 
         for p in mp3_files:
@@ -582,17 +625,18 @@ class DownloadWorker(threading.Thread):
             if dest_path.exists():
                 dest_path.unlink()
             shutil.move(str(p), str(dest_path))
-            self.log(f"   -> Beat uložen: {dest_path.name}")
+            self.signals.track_saved.emit(str(dest_path))
+            self.log(f"   -> Beat saved: {dest_path.name}")
 
     def finalize_library_tracks(self, staging_dir: str, base_dir: str, dl_type: str):
         """
-        Aplikuje pravidla celé hudební knihovny:
-        - Single: {base_dir}\{Artist1, Artist2}\{Title}.mp3 | Album='Single', Track='1/1'
-        - Album/EP: {base_dir}\{AlbumArtist} - {Album}\{Title} (ft. ...).mp3 | Track='X/N', TPOS='1/1'
+        Apply library rules:
+        - Single: {base_dir}/{Artist1, Artist2}/{Title}.mp3 | Album='Single', Track='1/1'
+        - Album/EP: {base_dir}/{AlbumArtist} - {Album}/{Title} (ft. ...).mp3 | Track='X/N', TPOS='1/1'
         """
         mp3_files = sorted(Path(staging_dir).rglob("*.mp3"))
         if not mp3_files:
-            self.log("[VAROVÁNÍ] Ve stažených datech nebyl nalezen žádný MP3 soubor.")
+            self.log("[WARNING] No MP3 files found in downloaded output.")
             return
 
         records = []
@@ -665,7 +709,8 @@ class DownloadWorker(threading.Thread):
                 if dest_path.exists():
                     dest_path.unlink()
                 shutil.move(str(rec["path"]), str(dest_path))
-                self.log(f"   -> Singl: {folder_name}\\{file_name} | Artist='{'/'.join(artists)}'")
+                self.signals.track_saved.emit(str(dest_path))
+                self.log(f"   -> Single: {folder_name}/{file_name} | Artist='{'/'.join(artists)}'")
 
         else:
             # Album / EP
@@ -716,6 +761,7 @@ class DownloadWorker(threading.Thread):
                 if dest_path.exists():
                     dest_path.unlink()
                 shutil.move(str(rec["path"]), str(dest_path))
+                self.signals.track_saved.emit(str(dest_path))
                 self.log(f"   -> [{idx}/{total}] {folder_name}\\{file_name} | Artist='{'/'.join(artists)}'")
 
 
@@ -753,7 +799,7 @@ def download_official_tools(signals: WorkerSignals):
                 target_name = "yt-dlp"
 
             base_url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download"
-            signals.log_msg.emit(f"[NÁSTROJE] Stahuji oficiální {asset}...")
+            signals.log_msg.emit(f"[TOOLS] Downloading official {asset}...")
             with tempfile.TemporaryDirectory(prefix="ytmsc_dl_") as tmp:
                 tmp_path = Path(tmp)
                 sums_file = tmp_path / "SHA2-256SUMS"
@@ -769,16 +815,16 @@ def download_official_tools(signals: WorkerSignals):
                         break
 
                 if not expected_hash:
-                    raise RuntimeError(f"Checksum pro {asset} nebyl v SHA2-256SUMS nalezen.")
+                    raise RuntimeError(f"Checksum for {asset} not found in SHA2-256SUMS.")
                 actual_hash = _sha256_file(bin_tmp)
                 if actual_hash != expected_hash:
-                    raise RuntimeError(f"Nesouhlasí SHA256 pro {asset} ({actual_hash} != {expected_hash}).")
+                    raise RuntimeError(f"SHA256 mismatch for {asset} ({actual_hash} != {expected_hash}).")
 
                 dest = bin_dir / target_name
                 shutil.move(str(bin_tmp), str(dest))
                 if sys.platform != "win32":
                     os.chmod(dest, 0o755)
-            signals.log_msg.emit(f"[NÁSTROJE] yt-dlp uložen do: {bin_dir}")
+            signals.log_msg.emit(f"[TOOLS] yt-dlp saved to: {bin_dir}")
 
         if not _resolve_tool("ffmpeg"):
             if sys.platform == "win32":
@@ -792,7 +838,7 @@ def download_official_tools(signals: WorkerSignals):
                 wanted = ("ffmpeg", "ffprobe")
 
             ff_url = f"https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/{ff_asset}"
-            signals.log_msg.emit(f"[NÁSTROJE] Stahuji oficiální {ff_asset} (může to trvat 15–60 s)...")
+            signals.log_msg.emit(f"[TOOLS] Downloading official {ff_asset} (may take 15–60s)...")
             with tempfile.TemporaryDirectory(prefix="ytmsc_ff_") as tmp:
                 tmp_path = Path(tmp)
                 archive = tmp_path / ff_asset
@@ -817,69 +863,244 @@ def download_official_tools(signals: WorkerSignals):
                                     with src, open(out_path, "wb") as dst:
                                         shutil.copyfileobj(src, dst)
                                     os.chmod(out_path, 0o755)
-            signals.log_msg.emit(f"[NÁSTROJE] ffmpeg uložen do: {bin_dir}")
+            signals.log_msg.emit(f"[TOOLS] ffmpeg saved to: {bin_dir}")
 
-        signals.deps_finished.emit(True, "Nástroje jsou připraveny.")
+        signals.deps_finished.emit(True, "Tools are ready.")
     except Exception as exc:
-        signals.log_msg.emit(f"[CHYBA NÁSTROJŮ] {exc}")
+        signals.log_msg.emit(f"[TOOLS ERROR] {exc}")
         signals.deps_finished.emit(False, str(exc))
 
 
-class BrowserDialog(QDialog):
-    def __init__(self, start_url, parent=None):
+class TagEditorDialog(QDialog):
+    """Edit filename, cover art (APIC), and existing ID3 tags in-place without adding extra text frames."""
+
+    EDITABLE_FRAMES = [
+        ("TIT2", "Title:"),
+        ("TPE1", "Artist:"),
+        ("TPE2", "Album Artist:"),
+        ("TALB", "Album:"),
+        ("TRCK", "Track:"),
+        ("TPOS", "Disc:"),
+    ]
+
+    COVER_SIZES = {
+        "500x500 (MP3 players)": 500,
+        "1000x1000": 1000,
+        "300x300": 300,
+        "Custom": -1,
+        "Original": 0,
+    }
+
+    def __init__(self, track_path: Path, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Vyhledávání - Vlož zkopírovaný odkaz")
-        self.resize(560, 190)
-        self.start_url = start_url
-        self.selected_url = None
+        self.track_path = Path(track_path)
+        self.updated_path = str(self.track_path)
+        self._raw_new_cover: tuple[str, QPixmap] | None = None
+        self._existing_cover: tuple[str, bytes] | None = None
+        self.setWindowTitle("Tag Editor")
+        self.resize(540, 360)
+
+        try:
+            self.tags = ID3(self.track_path)
+        except ID3NoHeaderError:
+            self.tags = ID3()
 
         layout = QVBoxLayout(self)
 
-        info = QLabel(
-            "Vyhledávání se otevřelo ve výchozím prohlížeči.\n"
-            "Najdi požadovaný track/album, zkopíruj jeho URL a vlož ho sem:"
+        # Cover art preview + change/resize controls
+        lay_cover = QHBoxLayout()
+        self.label_cover = QLabel("No Cover")
+        self.label_cover.setFixedSize(96, 96)
+        self.label_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label_cover.setStyleSheet("border: 1px solid #6b7280; border-radius: 4px; color: #888;")
+        self._load_existing_cover()
+        lay_cover.addWidget(self.label_cover)
+
+        lay_cover_ctrl = QVBoxLayout()
+        btn_cover = QPushButton("🖼️ Change Cover")
+        btn_cover.clicked.connect(self.pick_cover)
+        lay_cover_ctrl.addWidget(btn_cover)
+
+        lay_size = QHBoxLayout()
+        lay_size.addWidget(QLabel("Cover size:"))
+        self.combo_cover_size = QComboBox()
+        self.combo_cover_size.addItems(list(self.COVER_SIZES.keys()))
+        self.combo_cover_size.setCurrentText("500x500 (MP3 players)")
+        self.combo_cover_size.currentTextChanged.connect(self._on_cover_opts_changed)
+        lay_size.addWidget(self.combo_cover_size)
+
+        self.spin_cover_w = QSpinBox()
+        self.spin_cover_w.setRange(16, 4096)
+        self.spin_cover_w.setValue(500)
+        self.spin_cover_h = QSpinBox()
+        self.spin_cover_h.setRange(16, 4096)
+        self.spin_cover_h.setValue(500)
+        self.label_cover_x = QLabel("x")
+        lay_size.addWidget(self.spin_cover_w)
+        lay_size.addWidget(self.label_cover_x)
+        lay_size.addWidget(self.spin_cover_h)
+        lay_cover_ctrl.addLayout(lay_size)
+
+        lay_mode = QHBoxLayout()
+        lay_mode.addWidget(QLabel("Scaling:"))
+        self.combo_cover_mode = QComboBox()
+        self.combo_cover_mode.addItems(["Fit", "Stretch", "Scale"])
+        self.combo_cover_mode.setCurrentText("Fit")
+        lay_mode.addWidget(self.combo_cover_mode)
+        lay_mode.addStretch(1)
+        lay_cover_ctrl.addLayout(lay_mode)
+
+        self._on_cover_opts_changed()
+        lay_cover_ctrl.addStretch(1)
+
+        lay_cover.addLayout(lay_cover_ctrl)
+        lay_cover.addStretch(1)
+        layout.addLayout(lay_cover)
+
+        form = QFormLayout()
+
+        self.input_filename = QLineEdit(self.track_path.stem)
+        form.addRow("File (.mp3):", self.input_filename)
+
+        self.frame_inputs: dict[str, QLineEdit] = {}
+        for frame_id, label in self.EDITABLE_FRAMES:
+            if frame_id in self.tags:
+                raw_text = " / ".join(str(x) for x in getattr(self.tags[frame_id], "text", []))
+                edit = QLineEdit(raw_text)
+                self.frame_inputs[frame_id] = edit
+                form.addRow(label, edit)
+
+        layout.addLayout(form)
+
+        lay_btns = QHBoxLayout()
+        lay_btns.addStretch(1)
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        lay_btns.addWidget(btn_cancel)
+
+        btn_save = QPushButton("Save")
+        btn_save.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 6px 14px;")
+        btn_save.clicked.connect(self.save_changes)
+        lay_btns.addWidget(btn_save)
+        layout.addLayout(lay_btns)
+
+    def _set_cover_preview(self, img_bytes: bytes):
+        pix = QPixmap()
+        if pix.loadFromData(img_bytes):
+            self.label_cover.setPixmap(
+                pix.scaled(94, 94, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+            self.label_cover.setText("")
+
+    def _load_existing_cover(self):
+        apics = self.tags.getall("APIC")
+        if apics and getattr(apics[0], "data", None):
+            mime = getattr(apics[0], "mime", "image/jpeg") or "image/jpeg"
+            self._existing_cover = (mime, apics[0].data)
+            self._set_cover_preview(apics[0].data)
+
+    def _on_cover_opts_changed(self):
+        choice = self.combo_cover_size.currentText()
+        is_custom = choice == "Custom"
+        for widget in (self.spin_cover_w, self.label_cover_x, self.spin_cover_h):
+            widget.setVisible(is_custom)
+        self.combo_cover_mode.setEnabled(choice != "Original")
+
+    def _get_target_cover_size(self) -> tuple[int, int]:
+        val = self.COVER_SIZES.get(self.combo_cover_size.currentText(), 0)
+        if val == -1:
+            return self.spin_cover_w.value(), self.spin_cover_h.value()
+        return val, val
+
+    def _encode_cover(self, pix: QPixmap, mime: str) -> bytes:
+        target_w, target_h = self._get_target_cover_size()
+        mode = self.combo_cover_mode.currentText()
+        if target_w > 0 and target_h > 0:
+            if mode == "Stretch":
+                pix = pix.scaled(target_w, target_h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            elif mode == "Scale":
+                pix = pix.scaled(target_w, target_h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+                x = max(0, (pix.width() - target_w) // 2)
+                y = max(0, (pix.height() - target_h) // 2)
+                pix = pix.copy(x, y, target_w, target_h)
+            else:  # Fit
+                if pix.width() > target_w or pix.height() > target_h:
+                    pix = pix.scaled(target_w, target_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        fmt = "PNG" if mime == "image/png" else "JPG"
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        pix.save(buf, fmt)
+        buf.close()
+        return bytes(ba)
+
+    def pick_cover(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Cover Image",
+            "",
+            "Images (*.jpg *.jpeg *.png *.webp *.bmp)",
         )
-        info.setWordWrap(True)
-        layout.addWidget(info)
-
-        self.input_url = QLineEdit()
-        self.input_url.setPlaceholderText("https://...")
-        self.input_url.setStyleSheet("font-size: 14px; padding: 6px;")
-        self.input_url.returnPressed.connect(self.select_url)
-        layout.addWidget(self.input_url)
-
-        lay_actions = QHBoxLayout()
-
-        btn_reopen = QPushButton("🌐 Otevřít znovu v prohlížeči")
-        btn_reopen.clicked.connect(lambda: webbrowser.open(self.start_url))
-        lay_actions.addWidget(btn_reopen)
-
-        btn_paste = QPushButton("📋 Vložit ze schránky")
-        btn_paste.clicked.connect(self.paste_from_clipboard)
-        lay_actions.addWidget(btn_paste)
-
-        btn_confirm = QPushButton("⬇️ Stáhnout tento odkaz")
-        btn_confirm.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 6px 12px;")
-        btn_confirm.clicked.connect(self.select_url)
-        lay_actions.addWidget(btn_confirm)
-
-        layout.addLayout(lay_actions)
-
-        webbrowser.open(self.start_url)
-        self.input_url.setFocus()
-
-    def paste_from_clipboard(self):
-        text = QApplication.clipboard().text().strip()
-        if text:
-            self.input_url.setText(text)
-
-    def select_url(self):
-        url = self.input_url.text().strip()
-        if not url.startswith("http"):
-            QMessageBox.warning(self, "Chyba", "Vlož platný URL odkaz začínající na http:// nebo https://")
+        if not file_path:
             return
-        self.selected_url = url
-        self.accept()
+        pix = QPixmap(file_path)
+        if pix.isNull():
+            QMessageBox.warning(self, "Error", "Failed to load the selected image.")
+            return
+
+        mime = "image/png" if Path(file_path).suffix.lower() == ".png" else "image/jpeg"
+        self._raw_new_cover = (mime, pix)
+        self._set_cover_preview(self._encode_cover(pix, mime))
+
+    def save_changes(self):
+        new_stem = sanitize_fs_name(self.input_filename.text(), is_title=True)
+        target_path = self.track_path.with_name(f"{new_stem}{self.track_path.suffix}")
+
+        if target_path != self.track_path and target_path.exists():
+            QMessageBox.warning(self, "Error", f"File '{target_path.name}' already exists.")
+            return
+
+        for frame_id, edit in self.frame_inputs.items():
+            val = edit.text().strip()
+            if frame_id in ("TPE1", "TPE2"):
+                new_list = split_artists(val) if val else [""]
+            else:
+                new_list = [val]
+            self.tags[frame_id].text = new_list
+
+        cover_to_save: tuple[str, bytes] | None = None
+        if self._raw_new_cover is not None:
+            mime, pix = self._raw_new_cover
+            cover_to_save = (mime, self._encode_cover(pix, mime))
+        elif self._existing_cover is not None:
+            target_w, target_h = self._get_target_cover_size()
+            if target_w > 0 and target_h > 0:
+                pix = QPixmap()
+                if pix.loadFromData(self._existing_cover[1]):
+                    mode = self.combo_cover_mode.currentText()
+                    needs_resize = (
+                        (mode in ("Stretch", "Scale") and (pix.width() != target_w or pix.height() != target_h))
+                        or (mode == "Fit" and (pix.width() > target_w or pix.height() > target_h))
+                    )
+                    if needs_resize:
+                        mime = self._existing_cover[0]
+                        cover_to_save = (mime, self._encode_cover(pix, mime))
+
+        if cover_to_save is not None:
+            mime, img_bytes = cover_to_save
+            self.tags.delall("APIC")
+            self.tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=img_bytes))
+
+        try:
+            if self.frame_inputs or cover_to_save is not None:
+                self.tags.save(self.track_path, v2_version=3)
+            if target_path != self.track_path:
+                os.replace(self.track_path, target_path)
+                self.track_path = target_path
+            self.updated_path = str(self.track_path)
+            self.accept()
+        except Exception as exc:
+            QMessageBox.warning(self, "Save Error", str(exc))
 
 
 class MusicDownloaderApp(QMainWindow):
@@ -894,6 +1115,7 @@ class MusicDownloaderApp(QMainWindow):
         self.signals = WorkerSignals()
         self.signals.log_msg.connect(self.update_log)
         self.signals.deps_finished.connect(self.on_deps_finished)
+        self.signals.track_saved.connect(self.on_track_saved)
 
         self.worker = DownloadWorker(self.dl_queue, self.signals)
         self.worker.start()
@@ -916,7 +1138,7 @@ class MusicDownloaderApp(QMainWindow):
                     return json.load(f)
             except Exception:
                 pass
-        return {"albums_dir": "", "singles_dir": "", "beats_dir": "", "browser": "Žádný"}
+        return {"albums_dir": "", "singles_dir": "", "beats_dir": "", "browser": "None"}
 
     def save_current_config(self):
         config_data = {
@@ -956,39 +1178,47 @@ class MusicDownloaderApp(QMainWindow):
         ]:
             row = QHBoxLayout()
             lbl = QLabel(label_text)
-            lbl.setFixedWidth(56)
+            lbl.setMinimumWidth(68)
             row.addWidget(lbl)
             line_edit = QLineEdit(value)
             line_edit.textChanged.connect(self.save_current_config)
             setattr(self, attr_name, line_edit)
             row.addWidget(line_edit)
-            btn_browse = QPushButton("Procházet")
+            btn_browse = QPushButton("Browse")
             btn_browse.clicked.connect(lambda _=False, le=line_edit: self.browse_dir(le))
             row.addWidget(btn_browse)
             layout_dirs.addLayout(row)
 
         lay_browser = QHBoxLayout()
-        lbl_browser = QLabel("Prohlížeč:")
-        lbl_browser.setFixedWidth(56)
+        lbl_browser = QLabel("Browser:")
+        lbl_browser.setMinimumWidth(68)
         lay_browser.addWidget(lbl_browser)
         self.combo_browser = QComboBox()
-        self.combo_browser.addItems(["Žádný", "firefox", "chrome", "brave", "edge", "opera", "vivaldi", "safari"])
-        self.combo_browser.setCurrentText(self.config.get("browser", "Žádný"))
+        self.combo_browser.setFixedWidth(140)
+        self.combo_browser.addItems(["None", "firefox", "chrome", "brave", "edge", "opera", "vivaldi", "safari"])
+        saved_browser = self.config.get("browser", "None")
+        if saved_browser == "Žádný":
+            saved_browser = "None"
+        self.combo_browser.setCurrentText(saved_browser)
         self.combo_browser.currentTextChanged.connect(self.save_current_config)
-        lay_browser.addWidget(self.combo_browser, 1)
+        lay_browser.addWidget(self.combo_browser)
+        lbl_browser_hint = QLabel("(only if a download fails – may fix it)")
+        lbl_browser_hint.setStyleSheet("color: #888888; font-size: 11px;")
+        lay_browser.addWidget(lbl_browser_hint)
+        lay_browser.addStretch(1)
         layout_dirs.addLayout(lay_browser)
 
         lay_tools = QHBoxLayout()
-        self.label_tools_status = QLabel("Nástroje: kontroluji...")
+        self.label_tools_status = QLabel("Tools: checking...")
         lay_tools.addWidget(self.label_tools_status, 1)
-        self.btn_install_tools = QPushButton("⬇️ Doplnit nástroje (yt-dlp / ffmpeg)")
+        self.btn_install_tools = QPushButton("⬇️ Install Tools (yt-dlp / ffmpeg)")
         self.btn_install_tools.clicked.connect(self.start_install_tools)
         lay_tools.addWidget(self.btn_install_tools)
         layout_dirs.addLayout(lay_tools)
 
         main_layout.addWidget(sec_dirs)
 
-        # 2. Platforma & Typ stahování
+        # 2. Platform & Download Type
         lay_options = QHBoxLayout()
 
         sec_platform, layout_platform = self._make_section()
@@ -1004,7 +1234,7 @@ class MusicDownloaderApp(QMainWindow):
         sec_type, layout_type = self._make_section()
         lay_type_row = QHBoxLayout()
         self.radio_album = QRadioButton("Album/EP")
-        self.radio_single = QRadioButton("Singl")
+        self.radio_single = QRadioButton("Single")
         self.radio_album.setChecked(True)
         lay_type_row.addWidget(self.radio_album)
         lay_type_row.addWidget(self.radio_single)
@@ -1019,7 +1249,7 @@ class MusicDownloaderApp(QMainWindow):
             "QLineEdit:focus { border: 2px solid #4CAF50; }"
         )
 
-        # 3. Vyhledávání / URL pro knihovnu
+        # 3. Library Search / URL
         sec_action, layout_action = self._make_section()
         self.input_search = QLineEdit()
         self.input_search.setStyleSheet(input_style)
@@ -1027,12 +1257,12 @@ class MusicDownloaderApp(QMainWindow):
         layout_action.addWidget(self.input_search)
 
         lay_buttons = QHBoxLayout()
-        btn_search = QPushButton("🔍 Vyhledat")
+        btn_search = QPushButton("🌐 Open YT Music / SoundCloud")
         btn_search.setStyleSheet("padding: 7px; font-weight: bold;")
         btn_search.clicked.connect(self.open_browser)
         lay_buttons.addWidget(btn_search)
 
-        btn_direct = QPushButton("⬇️ Stáhnout")
+        btn_direct = QPushButton("⬇️ Download")
         btn_direct.setStyleSheet("padding: 7px; font-weight: bold;")
         btn_direct.clicked.connect(lambda: self.add_to_queue(self.input_search.text()))
         lay_buttons.addWidget(btn_direct)
@@ -1040,37 +1270,51 @@ class MusicDownloaderApp(QMainWindow):
         layout_action.addLayout(lay_buttons)
         main_layout.addWidget(sec_action)
 
-        # 4. Beat MP3
+        # 4. YouTube Beat Downloader (MP3)
         sec_beat, layout_beat = self._make_section()
+        lbl_beat = QLabel("YouTube Beat Downloader (MP3):")
+        lbl_beat.setStyleSheet("font-weight: bold;")
+        layout_beat.addWidget(lbl_beat)
+
         lay_beat_row = QHBoxLayout()
         self.input_beat_url = QLineEdit()
         self.input_beat_url.setStyleSheet(input_style)
         self.input_beat_url.returnPressed.connect(self.handle_beat_enter)
         lay_beat_row.addWidget(self.input_beat_url, 1)
 
-        btn_beat_dl = QPushButton("🔥 Beat MP3")
+        btn_beat_dl = QPushButton("🔥 Download Beat (MP3)")
         btn_beat_dl.setStyleSheet("padding: 7px 14px; font-weight: bold;")
         btn_beat_dl.clicked.connect(lambda: self.add_beat_to_queue(self.input_beat_url.text()))
         lay_beat_row.addWidget(btn_beat_dl)
         layout_beat.addLayout(lay_beat_row)
         main_layout.addWidget(sec_beat)
 
-        # 5. Log
+        # 5. Tag Editor (Session Tracks) & Log
         sec_log = QWidget()
         layout_log = QVBoxLayout(sec_log)
         layout_log.setContentsMargins(0, 0, 0, 0)
         layout_log.setSpacing(6)
+
+        lbl_tag_editor = QLabel("Tag Editor (click a downloaded track to edit):")
+        lbl_tag_editor.setStyleSheet("font-weight: bold;")
+        layout_log.addWidget(lbl_tag_editor)
+
+        self.list_session_tracks = QListWidget()
+        self.list_session_tracks.setMaximumHeight(110)
+        self.list_session_tracks.itemClicked.connect(self.open_tag_editor)
+        layout_log.addWidget(self.list_session_tracks)
+
         self.text_log = QTextEdit()
         self.text_log.setReadOnly(True)
         self.text_log.setStyleSheet("background-color: #1e1e1e; color: #00ff00; font-family: monospace;")
-        layout_log.addWidget(self.text_log)
+        layout_log.addWidget(self.text_log, 1)
 
         lay_log_actions = QHBoxLayout()
-        btn_open_log_dir = QPushButton("📂 Otevřít složku s logem")
+        btn_open_log_dir = QPushButton("📂 Open Log Folder")
         btn_open_log_dir.clicked.connect(self.open_log_dir)
         lay_log_actions.addWidget(btn_open_log_dir)
 
-        btn_copy_log_path = QPushButton("📋 Kopírovat cestu k logu")
+        btn_copy_log_path = QPushButton("📋 Copy Log Path")
         btn_copy_log_path.clicked.connect(self.copy_log_path)
         lay_log_actions.addWidget(btn_copy_log_path)
         lay_log_actions.addStretch(1)
@@ -1084,32 +1328,57 @@ class MusicDownloaderApp(QMainWindow):
         spotdl = _resolve_tool("spotdl")
 
         parts = [
-            f"yt-dlp: {'OK' if ytdlp else 'CHYBÍ'}",
-            f"ffmpeg: {'OK' if ffmpeg else 'CHYBÍ'}",
-            f"spotdl: {'OK' if spotdl else 'není (fallback yt-dlp)'}",
+            f"yt-dlp: {'OK' if ytdlp else 'MISSING'}",
+            f"ffmpeg: {'OK' if ffmpeg else 'MISSING'}",
+            f"spotdl: {'OK' if spotdl else 'missing (yt-dlp fallback)'}",
         ]
         self.label_tools_status.setText(" | ".join(parts))
         missing_core = not (ytdlp and ffmpeg)
         self.btn_install_tools.setEnabled(missing_core)
         if missing_core:
-            self.btn_install_tools.setText("⬇️ Doplnit chybějící nástroje (yt-dlp / ffmpeg)")
+            self.btn_install_tools.setText("⬇️ Install Missing Tools (yt-dlp / ffmpeg)")
             if log_missing:
-                self.update_log("[VAROVÁNÍ] Chybí yt-dlp nebo ffmpeg. Klikni na tlačítko 'Doplnit chybějící nástroje' výše.")
+                self.update_log("[WARNING] Missing yt-dlp or ffmpeg. Click 'Install Missing Tools' above.")
         else:
-            self.btn_install_tools.setText("✓ yt-dlp a ffmpeg připraveny")
+            self.btn_install_tools.setText("✓ yt-dlp & ffmpeg ready")
 
     def start_install_tools(self):
         self.btn_install_tools.setEnabled(False)
-        self.btn_install_tools.setText("Stahuji nástroje...")
+        self.btn_install_tools.setText("Downloading tools...")
         threading.Thread(target=download_official_tools, args=(self.signals,), daemon=True).start()
 
     def on_deps_finished(self, ok: bool, message: str):
         self.refresh_tools_status(log_missing=False)
         if not ok:
-            QMessageBox.warning(self, "Stahování nástrojů selhalo", message)
+            QMessageBox.warning(self, "Tool Installation Failed", message)
+
+    def on_track_saved(self, path_str: str):
+        p = Path(path_str)
+        label = f"{p.parent.name}/{p.name}"
+        for i in range(self.list_session_tracks.count()):
+            existing = self.list_session_tracks.item(i)
+            if existing.data(Qt.ItemDataRole.UserRole) == path_str:
+                existing.setText(label)
+                return
+        item = QListWidgetItem(label)
+        item.setData(Qt.ItemDataRole.UserRole, path_str)
+        self.list_session_tracks.addItem(item)
+        self.list_session_tracks.scrollToBottom()
+
+    def open_tag_editor(self, item: QListWidgetItem):
+        path_str = item.data(Qt.ItemDataRole.UserRole)
+        if not path_str or not Path(path_str).exists():
+            QMessageBox.warning(self, "Error", "File no longer exists.")
+            return
+        dialog = TagEditorDialog(Path(path_str), self)
+        if dialog.exec():
+            new_path = Path(dialog.updated_path)
+            item.setData(Qt.ItemDataRole.UserRole, str(new_path))
+            item.setText(f"{new_path.parent.name}/{new_path.name}")
+            self.update_log(f"[EDITED] {new_path.name}")
 
     def browse_dir(self, line_edit):
-        folder = QFileDialog.getExistingDirectory(self, "Vyber složku")
+        folder = QFileDialog.getExistingDirectory(self, "Select Folder")
         if folder:
             line_edit.setText(folder)
             self.save_current_config()
@@ -1125,12 +1394,12 @@ class MusicDownloaderApp(QMainWindow):
             else:
                 subprocess.Popen(["xdg-open", str(log_dir)])
         except Exception as exc:
-            QMessageBox.warning(self, "Chyba", f"Nepodařilo se otevřít složku s logem: {exc}")
+            QMessageBox.warning(self, "Error", f"Failed to open log folder: {exc}")
 
     def copy_log_path(self):
         path_str = str(get_log_path())
         QApplication.clipboard().setText(path_str)
-        self.update_log(f"[INFO] Cesta k logu zkopírována do schránky: {path_str}")
+        self.update_log(f"[INFO] Log path copied to clipboard: {path_str}")
 
     def update_log(self, text):
         append_log_file(text)
@@ -1151,12 +1420,12 @@ class MusicDownloaderApp(QMainWindow):
     def add_beat_to_queue(self, url):
         url = url.strip()
         if not url.startswith("http"):
-            QMessageBox.warning(self, "Chyba", "Musíš vložit platný YouTube URL odkaz!")
+            QMessageBox.warning(self, "Error", "Please enter a valid YouTube URL!")
             return
 
         beats_dir = self.input_beats.text().strip()
         if not beats_dir:
-            QMessageBox.warning(self, "Chyba", "Nejprve nastav složku 'Beats (YT)' nahoře!")
+            QMessageBox.warning(self, "Error", "Please set the 'Beats' folder above first!")
             return
 
         task = {
@@ -1168,40 +1437,33 @@ class MusicDownloaderApp(QMainWindow):
         }
         self.dl_queue.put(task)
         self.input_beat_url.clear()
-        self.update_log(f"[PŘIDÁNO DO FRONTY - BEAT] {url[:65]}...")
+        self.update_log(f"[QUEUED - BEAT] {url[:65]}...")
 
     def open_browser(self):
         query = self.input_search.text().strip()
-        if not query:
-            QMessageBox.warning(self, "Chyba", "Nejprve zadej název k vyhledání!")
-            return
-
         if query.startswith("http"):
-            QMessageBox.information(self, "Info", "Tohle je už odkaz, rovnou klikni na tlačítko Stáhnout.")
+            self.add_to_queue(query)
             return
 
-        safe_query = urllib.parse.quote(query)
         is_ytb = self.radio_ytb.isChecked()
-        url = f"https://music.youtube.com/search?q={safe_query}" if is_ytb else f"https://soundcloud.com/search?q={safe_query}"
-
-        dialog = BrowserDialog(url, self)
-        if dialog.exec():
-            selected_url = dialog.selected_url
-            if selected_url:
-                self.input_search.setText(selected_url)
-                self.add_to_queue(selected_url)
+        if query:
+            safe_query = urllib.parse.quote(query)
+            url = f"https://music.youtube.com/search?q={safe_query}" if is_ytb else f"https://soundcloud.com/search?q={safe_query}"
+        else:
+            url = "https://music.youtube.com" if is_ytb else "https://soundcloud.com"
+        webbrowser.open(url)
 
     def add_to_queue(self, url):
         url = url.strip()
         if not url.startswith("http"):
-            QMessageBox.warning(self, "Chyba", "Musíš vložit platný URL odkaz!")
+            QMessageBox.warning(self, "Error", "Please enter a valid URL!")
             return
 
         albums_dir = self.input_albums.text().strip()
         singles_dir = self.input_singles.text().strip()
 
         if not albums_dir or not singles_dir:
-            QMessageBox.warning(self, "Chyba", "Nejprve nastav výstupní složky Albums/EPs a Singles nahoře!")
+            QMessageBox.warning(self, "Error", "Please set both 'Albums' and 'Singles' folders above first!")
             return
 
         task = {
@@ -1215,7 +1477,7 @@ class MusicDownloaderApp(QMainWindow):
 
         self.dl_queue.put(task)
         self.input_search.clear()
-        self.update_log(f"[PŘIDÁNO DO FRONTY] {url[:65]}...")
+        self.update_log(f"[QUEUED] {url[:65]}...")
 
 
 if __name__ == "__main__":
