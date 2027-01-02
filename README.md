@@ -33,6 +33,18 @@ pip install PyQt6 mutagen pyinstaller
 pyinstaller --noconfirm YTMSC_onefile.spec
 ```
 
+## Changelog
+
+### v0.1.1
+- **Built-in Tag Editor**: Click any downloaded track in the session list to rename the `.mp3` file, edit existing ID3v2.3 tags in place, and replace or resize cover art (`500x500` default for MP3 players, presets, `Custom` W×H, and `Fit` / `Stretch` / `Scale` modes).
+- **Audio processing**: Automatic pure-silence trimming (`-inf dB`) at track start/end and `-14 LUFS` loudness normalization while preserving metadata and cover art.
+- **UI & workflow**: Full English localization, decluttered layout (Library above Beats), narrowed browser cookie selector, and direct system browser links (removed embedded browser dialog).
+- **Mix/Radio protection & normalization**: Strip YouTube Mix/Radio `list` params (`RD...`), force `--no-playlist` for beats/singles, and normalize fullwidth/Unicode artist separators.
+- **Logging & diagnostics**: Persistent rotating log (`ytmsc.log`), crash capture (`sys.excepthook`, `threading.excepthook`, `faulthandler`), and **Open Log Folder** / **Copy Log Path** buttons.
+
+### v0.1.0
+- Initial portable single-file desktop release (`YTMSC-x86_64.AppImage` and `YTMSC.exe`) with `yt-dlp`/`ffmpeg` self-heal, ID3v2.3 tagging, and structured folder organization.
+
 ## Disclaimer
 
 This project is intended for personal, educational, and offline archival use only. Please respect copyright laws and the terms of service of the respective platforms.
